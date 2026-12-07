@@ -1,0 +1,81 @@
+@import "tailwindcss";
+
+:root {
+  --canvas: #f7f9f8;
+  --surface: #ffffff;
+  --ink: #0f1a17;
+  --muted: #4e6159;
+  --line: #d7e2dc;
+  --line-strong: #b9cbc1;
+  --wa-green: #128c4a;
+  --wa-green-hover: #0e733c;
+  --wa-soft: #e6f5ec;
+  --amber: #b45309;
+  --amber-soft: #fef3c7;
+  --wa-chat-bg: #e7dfd5;
+  --wa-bubble: #dcf8c6;
+}
+
+@theme inline {
+  --font-display: "Space Grotesk", system-ui, sans-serif;
+  --font-sans: "Plus Jakarta Sans", system-ui, sans-serif;
+}
+
+* {
+  box-sizing: border-box;
+}
+
+html,
+body {
+  background-color: var(--canvas);
+  color: var(--ink);
+  font-family: "Plus Jakarta Sans", system-ui, -apple-system, sans-serif;
+  -webkit-font-smoothing: antialiased;
+  min-height: 100%;
+}
+
+.font-display {
+  font-family: "Space Grotesk", system-ui, sans-serif;
+}
+
+.tabular-nums {
+  font-variant-numeric: tabular-nums;
+}
+
+/* Subtle drafting-grid paper texture on canvas */
+.studio-canvas {
+  background-color: var(--canvas);
+  background-image: radial-gradient(rgba(15, 26, 23, 0.08) 1px, transparent 1px);
+  background-size: 22px 22px;
+}
+
+/* Subtle WhatsApp chat canvas for live sticker/GIF preview */
+.wa-stage-bg {
+  background-color: var(--wa-chat-bg);
+  background-image:
+    radial-gradient(rgba(15, 26, 23, 0.06) 1.25px, transparent 1.25px),
+    radial-gradient(rgba(18, 140, 74, 0.05) 1.25px, transparent 1.25px);
+  background-size: 20px 20px;
+  background-position: 0 0, 10px 10px;
+}
+
+/* Transparency checkerboard for 512x512 sticker inspection */
+.checker-bg {
+  background-color: #f3f6f4;
+  background-image:
+    linear-gradient(45deg, #dfe7e2 25%, transparent 25%),
+    linear-gradient(-45deg, #dfe7e2 25%, transparent 25%),
+    linear-gradient(45deg, transparent 75%, #dfe7e2 75%),
+    linear-gradient(-45deg, transparent 75%, #dfe7e2 75%);
+  background-size: 16px 16px;
+  background-position: 0 0, 0 8px, 8px -8px, -8px 0;
+}
+
+@media (prefers-reduced-motion: reduce) {
+  *,
+  *::before,
+  *::after {
+    animation-duration: 0.01ms !important;
+    transition-duration: 0.01ms !important;
+  }
+}
