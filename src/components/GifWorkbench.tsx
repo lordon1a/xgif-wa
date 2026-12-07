@@ -2,6 +2,7 @@
 
 import React, { useCallback, useEffect, useMemo, useRef, useState } from "react";
 import {
+  AlertCircle,
   Check,
   ClipboardPaste,
   Download,
@@ -14,6 +15,7 @@ import {
   Plus,
   RefreshCw,
   Share2,
+  Smartphone,
   Trash2,
   X,
 } from "lucide-react";
@@ -39,7 +41,7 @@ interface GifWorkbenchProps {
 }
 
 type StageView = "wa-chat" | "checker" | "source";
-type GuideTab = "wa-web" | "mobile-direct" | "pack";
+type GuideTab = "android" | "ios" | "desktop";
 
 const DURATION_OPTIONS = [
   { label: "Tam (≤6 sn)", value: 6 },
@@ -51,6 +53,39 @@ const WA_BOT_NUMBER = (process.env.NEXT_PUBLIC_WA_BOT_NUMBER ?? "").replace(
   /[^\d]/g,
   ""
 );
+
+const RECOMMENDED_APPS = [
+  {
+    name: "Sticker Maker (Studio)",
+    tag: "En hızlı .wastickers aktarımı",
+    summary:
+      "Bu siteden indirdiğin .wastickers paketini tek dokunuşla açar ve doğrudan WhatsApp'a ekler. Hem hareketli hem sabit sticker destekler.",
+    androidUrl:
+      "https://play.google.com/store/apps/details?id=com.marsvard.stickermakerforwhatsapp",
+    iosUrl: "https://apps.apple.com/app/sticker-maker-studio/id1443326857",
+    bestFor: ".wastickers paketi ve tekli .webp",
+  },
+  {
+    name: "Sticker.ly — WASticker",
+    tag: "En popüler hareketli paket aracı",
+    summary:
+      "İndirdiğin kaynak MP4, GIF veya 512×512 .webp dosyasını galeriden seçip hareketli WhatsApp paketine dönüştürür.",
+    androidUrl:
+      "https://play.google.com/store/apps/details?id=com.snowcorp.stickerly.android",
+    iosUrl: "https://apps.apple.com/app/sticker-ly-wasticker/id1458740001",
+    bestFor: "Galeriden hareketli sticker ekleme",
+  },
+  {
+    name: "Personal Stickers for WhatsApp",
+    tag: "Sadece Android • Hafif",
+    summary:
+      "Telefonundaki İndirilenler klasöründeki 512×512 .webp dosyalarını otomatik algılar ve tek tuşla WhatsApp'a aktarır.",
+    androidUrl:
+      "https://play.google.com/store/apps/details?id=com.dstukalov.walocalstoragestickers",
+    iosUrl: null,
+    bestFor: "Android'de klasörden toplu .webp ekleme",
+  },
+] as const;
 
 function buildProxyUrl(
   mediaUrl: string,
@@ -69,19 +104,20 @@ export default function GifWorkbench({ initialQuery = "" }: GifWorkbenchProps) {
   const [tweet, setTweet] = useState<ResolvedTweet | null>(null);
   const [selectedIndex, setSelectedIndex] = useState(0);
 
-  // Sticker customization options (defaults optimized for WhatsApp stickers)
+  // Sticker options
   const [stickerFit, setStickerFit] = useState<StickerFit>("cover");
   const [roundedCorners, setRoundedCorners] = useState(true);
   const [maxDurationSec, setMaxDurationSec] = useState(6);
 
-  // Live preview & generated outputs
+  // Live preview & outputs
   const [stageView, setStageView] = useState<StageView>("wa-chat");
   const [stickerResult, setStickerResult] = useState<StickerResult | null>(null);
   const [stickerPreviewUrl, setStickerPreviewUrl] = useState<string | null>(null);
+  const [stickerError, setStickerError] = useState<string | null>(null);
   const [gifResult, setGifResult] = useState<GifResult | null>(null);
 
   const [busyAction, setBusyAction] = useState<
-    null | "sticker" | "gif" | "pack"
+    null | "sticker" | "gif" | "pack" | "quick-pack"
   >(null);
   const [statusMessage, setStatusMessage] = useState<string | null>(null);
   const [toast, setToast] = useState<{
@@ -89,21 +125,22 @@ export default function GifWorkbench({ initialQuery = "" }: GifWorkbenchProps) {
     text: string;
   } | null>(null);
 
-  // Optional pack queue
+  // Sticker pack queue (.wastickers)
   const [packItems, setPackItems] = useState<PackStickerItem[]>([]);
   const [packTitle, setPackTitle] = useState("X Sticker Paketim");
   const [packAuthor, setPackAuthor] = useState("GifAk");
   const [packOpen, setPackOpen] = useState(false);
 
-  // Device capabilities
+  // Device capabilities & auto-selected OS guide tab
   const [supportsFileShare, setSupportsFileShare] = useState(false);
-  const [guideTab, setGuideTab] = useState<GuideTab>("wa-web");
+  const [guideTab, setGuideTab] = useState<GuideTab>("android");
   const [siteHost, setSiteHost] = useState("xgif-wa.vercel.app");
 
   const blobCacheRef = useRef<Map<string, Blob>>(new Map());
   const buildVersionRef = useRef(0);
   const inputRef = useRef<HTMLInputElement | null>(null);
   const packSectionRef = useRef<HTMLElement | null>(null);
+  const guideSectionRef = useRef<HTMLElement | null>(null);
 
   const activeMedia: TweetMediaItem | null = useMemo(() => {
     if (!tweet || tweet.media.length === 0) return null;
@@ -119,13 +156,23 @@ export default function GifWorkbench({ initialQuery = "" }: GifWorkbenchProps) {
 
   useEffect(() => {
     if (!toast) return;
-    const t = setTimeout(() => setToast(null), 5500);
+    const t = setTimeout(() => setToast(null), 6000);
     return () => clearTimeout(t);
   }, [toast]);
 
   useEffect(() => {
     if (typeof window === "undefined") return;
     setSiteHost(window.location.host);
+
+    const ua = navigator.userAgent || "";
+    if (/iPhone|iPad|iPod/i.test(ua)) {
+      setGuideTab("ios");
+    } else if (/Android/i.test(ua)) {
+      setGuideTab("android");
+    } else {
+      setGuideTab("desktop");
+    }
+
     try {
       const probe = new File([new Uint8Array([0])], "sticker.webp", {
         type: "image/webp",
@@ -135,10 +182,8 @@ export default function GifWorkbench({ initialQuery = "" }: GifWorkbenchProps) {
         typeof navigator.canShare === "function" &&
         navigator.canShare({ files: [probe] });
       setSupportsFileShare(can);
-      setGuideTab(can ? "mobile-direct" : "wa-web");
     } catch {
       setSupportsFileShare(false);
-      setGuideTab("wa-web");
     }
   }, []);
 
@@ -152,16 +197,27 @@ export default function GifWorkbench({ initialQuery = "" }: GifWorkbenchProps) {
     const cached = blobCacheRef.current.get(media.mediaUrl);
     if (cached) return cached;
 
-    const res = await fetch(buildProxyUrl(media.mediaUrl));
+    let res: Response;
+    try {
+      res = await fetch(buildProxyUrl(media.mediaUrl));
+    } catch {
+      throw new Error(
+        "Medya dosyası alınamadı. İnternet bağlantını kontrol edip Yenile'ye bas."
+      );
+    }
     if (!res.ok) {
-      throw new Error("Medya dosyası X sunucusundan indirilemedi.");
+      throw new Error(
+        `Medya X sunucusundan indirilemedi (HTTP ${res.status}).`
+      );
     }
     const blob = await res.blob();
+    if (blob.size === 0) {
+      throw new Error("İndirilen medya boş geldi.");
+    }
     blobCacheRef.current.set(media.mediaUrl, blob);
     return blob;
   }, []);
 
-  // Automatically generate the 512x512 WhatsApp sticker whenever media or sticker options change
   const generateStickerNow = useCallback(
     async (
       media: TweetMediaItem,
@@ -169,6 +225,7 @@ export default function GifWorkbench({ initialQuery = "" }: GifWorkbenchProps) {
     ) => {
       const currentVersion = ++buildVersionRef.current;
       setBusyAction("sticker");
+      setStickerError(null);
       setStatusMessage("X medyası indiriliyor...");
       setStickerResult(null);
 
@@ -205,18 +262,21 @@ export default function GifWorkbench({ initialQuery = "" }: GifWorkbenchProps) {
 
         const nextUrl = URL.createObjectURL(result.blob);
         setStickerResult(result);
+        setStickerError(null);
         setStickerPreviewUrl((prev) => {
           if (prev) URL.revokeObjectURL(prev);
           return nextUrl;
         });
       } catch (err) {
         if (currentVersion !== buildVersionRef.current) return;
-        showToast(
-          "err",
+        const message =
           err instanceof Error
             ? err.message
-            : "Sticker dönüştürülürken hata oluştu."
-        );
+            : typeof err === "string"
+            ? err
+            : "Sticker dönüştürülürken hata oluştu.";
+        setStickerError(message);
+        showToast("err", message);
       } finally {
         if (currentVersion === buildVersionRef.current) {
           setBusyAction(null);
@@ -341,22 +401,62 @@ export default function GifWorkbench({ initialQuery = "" }: GifWorkbenchProps) {
     downloadBlob(stickerResult.blob, filename);
     showToast(
       "ok",
-      "512×512 sticker (.webp) indirildi. WhatsApp Web'de Emoji → Çıkartmalar → + Oluştur ile direkt gönderip Favorilere ekle."
+      "512×512 sticker (.webp) indirildi. WhatsApp Web'de + Oluştur ile ya da aşağıdaki mobil uygulamalarla ekleyebilirsin."
     );
   };
 
-  const handleShareSticker = async () => {
-    if (!stickerResult) return;
-    const filename = `${baseFileSlug}_512.webp`;
-    const outcome = await shareFileNative(
-      stickerResult.blob,
-      filename,
-      "WhatsApp Sticker (512×512 WebP)"
-    );
-    if (outcome === "shared") {
-      showToast("ok", "Sticker paylaşıldı.");
-    } else if (outcome === "unsupported") {
-      handleDownloadSticker();
+  const handleQuickSingleWaStickers = async () => {
+    if (!stickerResult || !tweet || !activeMedia || busyAction) return;
+    setBusyAction("quick-pack");
+    setStatusMessage("WhatsApp paketi (.wastickers) hazırlanıyor...");
+    try {
+      const tempItem: PackStickerItem = {
+        id: activeMedia.id,
+        label: `@${tweet.authorHandle}`,
+        authorHandle: tweet.authorHandle,
+        webpBlob: stickerResult.blob,
+        previewUrl: stickerPreviewUrl || "",
+        sizeBytes: stickerResult.sizeBytes,
+        animated: stickerResult.animated,
+      };
+      // Automatically pad single sticker to 3 slots so Sticker Maker accepts it immediately
+      const packBlob = await buildWaStickersPack(
+        [tempItem],
+        `@${tweet.authorHandle} Sticker`,
+        "GifAk",
+        true
+      );
+      const filename = `${baseFileSlug}.wastickers`;
+
+      if (supportsFileShare) {
+        const outcome = await shareFileNative(
+          packBlob,
+          filename,
+          `@${tweet.authorHandle} WhatsApp Sticker Paketi`
+        );
+        if (outcome === "shared") {
+          showToast(
+            "ok",
+            "Paket paylaşıldı. Sticker Maker'ı seçip 'WhatsApp'a Ekle'ye bas."
+          );
+          return;
+        }
+        if (outcome === "cancelled") return;
+      }
+
+      downloadBlob(packBlob, filename);
+      showToast(
+        "ok",
+        `${filename} indirildi. Dosyayı Sticker Maker ile açınca doğrudan WhatsApp'a eklenir.`
+      );
+    } catch (err) {
+      showToast(
+        "err",
+        err instanceof Error ? err.message : ".wastickers paketi oluşturulamadı."
+      );
+    } finally {
+      setBusyAction(null);
+      setStatusMessage(null);
     }
   };
 
@@ -377,7 +477,7 @@ export default function GifWorkbench({ initialQuery = "" }: GifWorkbenchProps) {
       },
     ]);
     setPackOpen(true);
-    showToast("ok", "Sticker pakete eklendi.");
+    showToast("ok", "Sticker toplu pakete eklendi.");
   };
 
   const handleRemovePackItem = (id: string) => {
@@ -416,7 +516,10 @@ export default function GifWorkbench({ initialQuery = "" }: GifWorkbenchProps) {
           `${packTitle} (.wastickers)`
         );
         if (outcome === "shared") {
-          showToast("ok", "Sticker paketi paylaşıldı.");
+          showToast(
+            "ok",
+            "Paket paylaşıldı. Sticker Maker ile açıp WhatsApp'a ekle."
+          );
           return;
         }
         if (outcome === "cancelled") return;
@@ -425,7 +528,7 @@ export default function GifWorkbench({ initialQuery = "" }: GifWorkbenchProps) {
       downloadBlob(packBlob, filename);
       showToast(
         "ok",
-        `${filename} indirildi (${formatBytes(packBlob.size)}).`
+        `${filename} indirildi (${formatBytes(packBlob.size)}). Sticker Maker ile açıp WhatsApp'a ekle.`
       );
     } catch (err) {
       showToast(
@@ -507,6 +610,20 @@ export default function GifWorkbench({ initialQuery = "" }: GifWorkbenchProps) {
           <div className="flex items-center gap-2">
             <button
               type="button"
+              onClick={() =>
+                guideSectionRef.current?.scrollIntoView({
+                  behavior: "smooth",
+                  block: "start",
+                })
+              }
+              className="hidden sm:inline-flex items-center gap-1.5 px-3 py-1.5 rounded-lg border border-[var(--line)] bg-[var(--surface)] text-sm font-medium text-[var(--muted)] hover:border-[var(--line-strong)] hover:text-[var(--ink)] transition-colors cursor-pointer"
+            >
+              <Smartphone className="w-4 h-4" />
+              <span>Android / iOS Rehberi</span>
+            </button>
+
+            <button
+              type="button"
               onClick={() => {
                 setPackOpen((v) => !v);
                 setTimeout(
@@ -534,7 +651,7 @@ export default function GifWorkbench({ initialQuery = "" }: GifWorkbenchProps) {
         </div>
       </header>
 
-      <main className="flex-1 max-w-5xl w-full mx-auto px-4 sm:px-6 py-8 sm:py-12 space-y-8">
+      <main className="flex-1 max-w-5xl w-full mx-auto px-4 sm:px-6 py-8 sm:py-12 space-y-9">
         {/* Hero + URL Input Rail */}
         <section className="space-y-5">
           <div className="max-w-2xl space-y-2.5">
@@ -550,8 +667,8 @@ export default function GifWorkbench({ initialQuery = "" }: GifWorkbenchProps) {
               <strong className="text-[var(--ink)] font-semibold">
                 500 KB altı
               </strong>{" "}
-              hareketli WhatsApp sticker&apos;ı (.webp) üretilsin. Başka
-              uygulama kurmadan WhatsApp Web&apos;den direkt ekle.
+              hareketli WhatsApp sticker&apos;ı (<code>.webp</code>) ve tek
+              tıkla aktarılan <code>.wastickers</code> paketi oluşsun.
             </p>
           </div>
 
@@ -875,8 +992,29 @@ export default function GifWorkbench({ initialQuery = "" }: GifWorkbenchProps) {
                             </div>
                           )}
                         </>
+                      ) : stickerError ? (
+                        <div className="w-56 rounded-2xl border border-red-300 bg-white/95 p-4 flex flex-col items-center justify-center gap-2.5 text-center shadow-xs">
+                          <AlertCircle className="w-6 h-6 text-red-600" />
+                          <span className="text-xs text-red-900 leading-snug">
+                            {stickerError}
+                          </span>
+                          <button
+                            type="button"
+                            onClick={() =>
+                              generateStickerNow(activeMedia, {
+                                fit: stickerFit,
+                                rounded: roundedCorners,
+                                maxDuration: maxDurationSec,
+                              })
+                            }
+                            className="inline-flex items-center gap-1.5 px-3 py-1.5 rounded-lg bg-[var(--ink)] text-white text-xs font-semibold cursor-pointer"
+                          >
+                            <RefreshCw className="w-3.5 h-3.5" />
+                            <span>Tekrar Dene</span>
+                          </button>
+                        </div>
                       ) : (
-                        <div className="w-48 h-48 sm:w-56 sm:h-56 rounded-2xl border-2 border-dashed border-[#0F1A17]/25 bg-white/75 backdrop-blur-xs flex flex-col items-center justify-center gap-2.5 px-4 text-center">
+                        <div className="w-48 h-48 sm:w-56 sm:h-56 rounded-2xl border-2 border-dashed border-[#0F1A17]/25 bg-white/80 backdrop-blur-xs flex flex-col items-center justify-center gap-2.5 px-4 text-center">
                           <Loader2 className="w-6 h-6 animate-spin text-[#128C4A]" />
                           <span className="text-xs font-medium text-[var(--ink)]">
                             {statusMessage || "512×512 sticker hazırlanıyor..."}
@@ -897,6 +1035,8 @@ export default function GifWorkbench({ initialQuery = "" }: GifWorkbenchProps) {
                         ? "Hareketli Sticker"
                         : activeMedia.kind === "photo"
                         ? "Sabit Sticker"
+                        : stickerError
+                        ? "Hata"
                         : "Hazırlanıyor"}
                     </span>
                   </div>
@@ -918,7 +1058,7 @@ export default function GifWorkbench({ initialQuery = "" }: GifWorkbenchProps) {
                 </div>
               </div>
 
-              {/* Right: Sticker Settings & Zero-App Export Actions */}
+              {/* Right: Sticker Settings & Export Actions */}
               <div className="lg:col-span-6 p-4 sm:p-6 flex flex-col justify-between gap-5">
                 <div className="space-y-5">
                   {/* Sticker Tuning Controls */}
@@ -1041,60 +1181,41 @@ export default function GifWorkbench({ initialQuery = "" }: GifWorkbenchProps) {
                   {/* Primary Sticker Export Actions */}
                   <div className="space-y-3">
                     <h2 className="font-display font-semibold text-base text-[var(--ink)]">
-                      WhatsApp&apos;a Aktar (Ek Uygulamasız)
+                      WhatsApp&apos;a Aktar
                     </h2>
 
-                    {busyAction === "sticker" && statusMessage && (
+                    {busyAction && statusMessage && (
                       <div className="rounded-xl border border-[#128C4A]/35 bg-[var(--wa-soft)] px-3.5 py-2.5 flex items-center gap-2.5 text-sm text-[#0C5A2F]">
                         <Loader2 className="w-4 h-4 animate-spin shrink-0 text-[#128C4A]" />
                         <span>{statusMessage}</span>
                       </div>
                     )}
 
-                    <div className="flex flex-wrap gap-2">
+                    {/* Primary: Mobile 1-click .wastickers AND direct .webp */}
+                    <div className="grid grid-cols-1 sm:grid-cols-2 gap-2.5">
                       <button
                         type="button"
-                        onClick={
-                          supportsFileShare
-                            ? handleShareSticker
-                            : handleDownloadSticker
-                        }
+                        onClick={handleQuickSingleWaStickers}
                         disabled={!stickerResult || Boolean(busyAction)}
-                        className="flex-1 min-w-[200px] inline-flex items-center justify-center gap-2 px-4 py-3 rounded-xl bg-[#128C4A] hover:bg-[#0E733C] disabled:opacity-50 text-white font-display font-semibold text-sm transition-colors cursor-pointer"
+                        className="inline-flex items-center justify-center gap-2 px-4 py-3 rounded-xl bg-[#128C4A] hover:bg-[#0E733C] disabled:opacity-50 text-white font-display font-semibold text-sm transition-colors cursor-pointer"
                       >
                         {supportsFileShare ? (
                           <Share2 className="w-4 h-4" />
                         ) : (
-                          <Download className="w-4 h-4" />
+                          <Package className="w-4 h-4" />
                         )}
-                        <span>
-                          {supportsFileShare
-                            ? "Sticker'ı Paylaş (.webp)"
-                            : "Sticker İndir (512×512 .webp)"}
-                        </span>
+                        <span>Mobil Paket (.wastickers)</span>
                       </button>
 
-                      {supportsFileShare ? (
-                        <button
-                          type="button"
-                          onClick={handleDownloadSticker}
-                          disabled={!stickerResult || Boolean(busyAction)}
-                          className="inline-flex items-center justify-center gap-1.5 px-3.5 py-3 rounded-xl border border-[var(--line-strong)] text-sm font-medium text-[var(--ink)] hover:bg-[var(--canvas)] disabled:opacity-50 cursor-pointer"
-                        >
-                          <Download className="w-4 h-4 text-[var(--muted)]" />
-                          <span>İndir</span>
-                        </button>
-                      ) : (
-                        <a
-                          href="https://web.whatsapp.com"
-                          target="_blank"
-                          rel="noreferrer"
-                          className="inline-flex items-center justify-center gap-1.5 px-3.5 py-3 rounded-xl border border-[var(--line-strong)] text-sm font-medium text-[var(--ink)] hover:bg-[var(--canvas)] transition-colors"
-                        >
-                          <span>WhatsApp Web</span>
-                          <ExternalLink className="w-3.5 h-3.5 text-[var(--muted)]" />
-                        </a>
-                      )}
+                      <button
+                        type="button"
+                        onClick={handleDownloadSticker}
+                        disabled={!stickerResult || Boolean(busyAction)}
+                        className="inline-flex items-center justify-center gap-2 px-4 py-3 rounded-xl bg-[var(--ink)] hover:bg-[#1E312B] disabled:opacity-50 text-white font-display font-semibold text-sm transition-colors cursor-pointer"
+                      >
+                        <Download className="w-4 h-4" />
+                        <span>Tekli Sticker (.webp)</span>
+                      </button>
                     </div>
 
                     {WA_BOT_NUMBER && (
@@ -1111,20 +1232,33 @@ export default function GifWorkbench({ initialQuery = "" }: GifWorkbenchProps) {
                       </a>
                     )}
 
-                    <div className="rounded-xl bg-[var(--canvas)] border border-[var(--line)] p-3 text-xs text-[var(--muted)] leading-relaxed">
-                      <strong className="text-[var(--ink)]">
-                        Ek uygulama olmadan en hızlı yol:
-                      </strong>{" "}
-                      <code>.webp</code> dosyasını indir →{" "}
-                      <strong>WhatsApp Web</strong>&apos;de sohbet aç → Emoji →{" "}
-                      <strong>Çıkartmalar → + Oluştur</strong> → dosyayı seçip
-                      gönder → sağ tık <strong>Favorilere ekle</strong>.
-                      Telefonundaki WhatsApp&apos;a otomatik senkronize olur.
+                    <div className="rounded-xl bg-[var(--canvas)] border border-[var(--line)] p-3 text-xs text-[var(--muted)] leading-relaxed flex flex-col gap-1">
+                      <span>
+                        <strong className="text-[var(--ink)]">Telefonda:</strong>{" "}
+                        <strong>Mobil Paket (.wastickers)</strong> indir →{" "}
+                        <strong>Sticker Maker</strong> ile aç →{" "}
+                        <em>WhatsApp&apos;a Ekle</em>.
+                      </span>
+                      <span>
+                        <strong className="text-[var(--ink)]">
+                          Bilgisayarda (uygulamasız):
+                        </strong>{" "}
+                        <strong>.webp</strong> indir →{" "}
+                        <a
+                          href="https://web.whatsapp.com"
+                          target="_blank"
+                          rel="noreferrer"
+                          className="text-[#0E6A37] underline underline-offset-2 font-medium"
+                        >
+                          WhatsApp Web
+                        </a>
+                        &apos;de Emoji → Çıkartmalar → <strong>+ Oluştur</strong>.
+                      </span>
                     </div>
                   </div>
                 </div>
 
-                {/* Secondary Row: Add to Pack + Fallback GIF/MP4 */}
+                {/* Secondary Row: Add to Multi-Pack + Fallback GIF/MP4 */}
                 <div className="pt-3 border-t border-[var(--line)] flex flex-wrap items-center justify-between gap-2">
                   <button
                     type="button"
@@ -1133,7 +1267,7 @@ export default function GifWorkbench({ initialQuery = "" }: GifWorkbenchProps) {
                     className="inline-flex items-center gap-1.5 px-3 py-2 rounded-lg border border-[var(--ink)] bg-white hover:bg-[var(--canvas)] disabled:opacity-50 text-xs font-semibold text-[var(--ink)] cursor-pointer"
                   >
                     <Plus className="w-3.5 h-3.5" />
-                    <span>Pakete Ekle ({packItems.length})</span>
+                    <span>Toplu Pakete Ekle ({packItems.length})</span>
                   </button>
 
                   <div className="flex items-center gap-2">
@@ -1165,7 +1299,7 @@ export default function GifWorkbench({ initialQuery = "" }: GifWorkbenchProps) {
           </section>
         )}
 
-        {/* Optional Sticker Pack Builder (.wastickers) */}
+        {/* Multi-Sticker Pack Builder (.wastickers) */}
         {(packOpen || packItems.length > 0) && (
           <section
             ref={packSectionRef}
@@ -1178,9 +1312,9 @@ export default function GifWorkbench({ initialQuery = "" }: GifWorkbenchProps) {
                   <span>Toplu Sticker Paketi (.wastickers)</span>
                 </h2>
                 <p className="text-xs sm:text-sm text-[var(--muted)] mt-0.5">
-                  İstersen birden fazla sticker&apos;ı tek{" "}
-                  <code>.wastickers</code> paketinde biriktirip toplu dışa
-                  aktarabilirsin.
+                  Birden fazla X GIF&apos;ini tek pakette biriktirip{" "}
+                  <strong>Sticker Maker</strong> ile tek seferde WhatsApp&apos;a
+                  ekleyebilirsin.
                 </p>
               </div>
               {packItems.length === 0 && (
@@ -1197,7 +1331,7 @@ export default function GifWorkbench({ initialQuery = "" }: GifWorkbenchProps) {
             {packItems.length === 0 ? (
               <div className="rounded-xl border border-dashed border-[var(--line-strong)] bg-[var(--canvas)] px-4 py-6 text-center text-sm text-[var(--muted)]">
                 Henüz pakette sticker yok. Yukarıdan bir X linki açıp{" "}
-                <strong>Pakete Ekle</strong> düğmesiyle buraya ekleyebilirsin.
+                <strong>Toplu Pakete Ekle</strong> düğmesine bas.
               </div>
             ) : (
               <>
@@ -1258,8 +1392,8 @@ export default function GifWorkbench({ initialQuery = "" }: GifWorkbenchProps) {
                 <div className="flex flex-wrap items-center justify-between gap-3 pt-1">
                   <p className="text-xs text-[var(--muted)]">
                     {packItems.length < 3
-                      ? `WhatsApp paketleri en az 3 sticker ister — tek/iki sticker için "3'e Tamamla" ile hazır indirebilirsin.`
-                      : `${packItems.length} sticker hazır ✓`}
+                      ? `WhatsApp paketleri en az 3 sticker ister — "3'e Tamamla" ile hemen hazır paketi indirebilirsin.`
+                      : `${packItems.length} sticker WhatsApp paketine hazır ✓`}
                   </p>
                   <div className="flex flex-wrap items-center gap-2">
                     {packItems.length < 3 && (
@@ -1299,155 +1433,333 @@ export default function GifWorkbench({ initialQuery = "" }: GifWorkbenchProps) {
           </section>
         )}
 
-        {/* Zero-App Sticker Guide */}
-        <section className="border-t border-[var(--line)] pt-7 space-y-4">
-          <div className="flex flex-wrap items-center justify-between gap-3">
-            <h2 className="font-display font-semibold text-lg text-[var(--ink)]">
-              Başka uygulama kurmadan WhatsApp&apos;a nasıl eklenir?
-            </h2>
+        {/* Recommended Mobile Apps + Detailed Android & iOS Guide */}
+        <section
+          ref={guideSectionRef}
+          className="border-t border-[var(--line)] pt-8 space-y-6"
+        >
+          {/* Recommended Apps Strip */}
+          <div className="space-y-3">
+            <div className="max-w-2xl space-y-1">
+              <h2 className="font-display font-bold text-xl sm:text-2xl text-[var(--ink)]">
+                Önerilen Mobil Uygulamalar (Android &amp; iOS)
+              </h2>
+              <p className="text-sm text-[var(--muted)] leading-relaxed">
+                Android ve iOS tarayıcıları güvenlik nedeniyle WhatsApp sticker
+                tepsisine doğrudan yazamaz. Telefonda tek seferlik aşağıdaki
+                ücretsiz uygulamalardan birini kurduğunda buradan indirdiğin{" "}
+                <code>.wastickers</code> veya <code>.webp</code> dosyaları tek
+                dokunuşta WhatsApp&apos;a geçer.
+              </p>
+            </div>
 
-            <div className="inline-flex rounded-lg border border-[var(--line)] bg-[var(--surface)] p-0.5 text-xs sm:text-sm font-medium">
-              <button
-                type="button"
-                onClick={() => setGuideTab("wa-web")}
-                className={`px-3 py-1.5 rounded-md transition-colors cursor-pointer ${
-                  guideTab === "wa-web"
-                    ? "bg-[var(--ink)] text-white"
-                    : "text-[var(--muted)] hover:text-[var(--ink)]"
-                }`}
-              >
-                WhatsApp Web (Ek Uygulamasız)
-              </button>
-              <button
-                type="button"
-                onClick={() => setGuideTab("mobile-direct")}
-                className={`px-3 py-1.5 rounded-md transition-colors cursor-pointer ${
-                  guideTab === "mobile-direct"
-                    ? "bg-[var(--ink)] text-white"
-                    : "text-[var(--muted)] hover:text-[var(--ink)]"
-                }`}
-              >
-                Telefon (iOS / Android)
-              </button>
-              <button
-                type="button"
-                onClick={() => setGuideTab("pack")}
-                className={`px-3 py-1.5 rounded-md transition-colors cursor-pointer ${
-                  guideTab === "pack"
-                    ? "bg-[var(--ink)] text-white"
-                    : "text-[var(--muted)] hover:text-[var(--ink)]"
-                }`}
-              >
-                Toplu Paket
-              </button>
+            <div className="grid grid-cols-1 md:grid-cols-3 gap-3.5">
+              {RECOMMENDED_APPS.map((app) => (
+                <div
+                  key={app.name}
+                  className="bg-[var(--surface)] border border-[var(--line)] rounded-xl p-4 flex flex-col justify-between gap-4"
+                >
+                  <div className="space-y-1.5">
+                    <div className="flex items-start justify-between gap-2">
+                      <h3 className="font-display font-bold text-base text-[var(--ink)]">
+                        {app.name}
+                      </h3>
+                    </div>
+                    <p className="text-xs font-medium text-[#0E6A37]">
+                      {app.tag}
+                    </p>
+                    <p className="text-xs sm:text-sm text-[var(--muted)] leading-relaxed">
+                      {app.summary}
+                    </p>
+                  </div>
+
+                  <div className="flex flex-wrap items-center gap-2 pt-2 border-t border-[var(--line)]">
+                    <a
+                      href={app.androidUrl}
+                      target="_blank"
+                      rel="noreferrer"
+                      className="flex-1 inline-flex items-center justify-center gap-1.5 px-3 py-2 rounded-lg bg-[var(--canvas)] hover:bg-[var(--wa-soft)] border border-[var(--line-strong)] text-xs font-semibold text-[var(--ink)] transition-colors"
+                    >
+                      <span>Google Play</span>
+                      <ExternalLink className="w-3 h-3 text-[var(--muted)]" />
+                    </a>
+                    {app.iosUrl && (
+                      <a
+                        href={app.iosUrl}
+                        target="_blank"
+                        rel="noreferrer"
+                        className="flex-1 inline-flex items-center justify-center gap-1.5 px-3 py-2 rounded-lg bg-[var(--canvas)] hover:bg-[var(--wa-soft)] border border-[var(--line-strong)] text-xs font-semibold text-[var(--ink)] transition-colors"
+                      >
+                        <span>App Store</span>
+                        <ExternalLink className="w-3 h-3 text-[var(--muted)]" />
+                      </a>
+                    )}
+                  </div>
+                </div>
+              ))}
             </div>
           </div>
 
-          <div className="bg-[var(--surface)] border border-[var(--line)] rounded-2xl p-5 sm:p-6">
-            {guideTab === "wa-web" && (
-              <ol className="grid grid-cols-1 sm:grid-cols-3 gap-5 text-sm">
-                <li className="space-y-1">
-                  <div className="font-display font-semibold text-[var(--ink)]">
-                    1. 512×512 .webp indir
-                  </div>
-                  <p className="text-[var(--muted)] leading-relaxed">
-                    X linkini yapıştırdığın anda sticker WhatsApp&apos;ın tam
-                    512×512 ve 500 KB altı formatında hazırlanır.
-                  </p>
-                </li>
-                <li className="space-y-1">
-                  <div className="font-display font-semibold text-[var(--ink)]">
-                    2. WhatsApp Web&apos;de + Oluştur
-                  </div>
-                  <p className="text-[var(--muted)] leading-relaxed">
-                    WhatsApp Web&apos;de kendi sohbetini aç, Emoji →{" "}
-                    <strong>Çıkartmalar → + Oluştur</strong> yolundan indirdiğin{" "}
-                    <code>.webp</code> dosyasını seç ve gönder.
-                  </p>
-                </li>
-                <li className="space-y-1">
-                  <div className="font-display font-semibold text-[var(--ink)]">
-                    3. Favorilere ekle, telefonda kullan
-                  </div>
-                  <p className="text-[var(--muted)] leading-relaxed">
-                    Gönderdiğin sticker&apos;a sağ tıkla →{" "}
-                    <strong>Favorilere ekle</strong>. Telefonundaki WhatsApp
-                    sticker favorilerine anında düşer — sıfır ek uygulama.
-                  </p>
-                </li>
-              </ol>
-            )}
+          {/* Step-by-Step Detailed Guide */}
+          <div className="space-y-4">
+            <div className="flex flex-wrap items-center justify-between gap-3">
+              <h2 className="font-display font-bold text-lg sm:text-xl text-[var(--ink)]">
+                Adım Adım WhatsApp&apos;a Ekleme Rehberi
+              </h2>
 
-            {guideTab === "mobile-direct" && (
-              <div className="space-y-3 text-sm text-[var(--muted)] leading-relaxed">
-                <p>
-                  <strong className="text-[var(--ink)]">
-                    Tarayıcı sınırı hakkında net bilgi:
-                  </strong>{" "}
-                  Android ve iOS tarayıcıları, güvenlik nedeniyle WhatsApp
-                  uygulamasının sticker tepsisine doğrudan dosya yazamaz. Ek
-                  uygulama kurmadan mobilde sticker almak için iki gerçek yol
-                  vardır:
-                </p>
-                <ol className="grid grid-cols-1 sm:grid-cols-2 gap-4 pt-1">
-                  <li className="rounded-xl bg-[var(--canvas)] border border-[var(--line)] p-3.5 space-y-1">
-                    <div className="font-display font-semibold text-[var(--ink)]">
-                      Yol 1: WhatsApp Web üzerinden Favorilere ekle
+              <div className="inline-flex rounded-lg border border-[var(--line)] bg-[var(--surface)] p-0.5 text-xs sm:text-sm font-medium">
+                <button
+                  type="button"
+                  onClick={() => setGuideTab("android")}
+                  className={`px-3 py-1.5 rounded-md transition-colors cursor-pointer ${
+                    guideTab === "android"
+                      ? "bg-[#128C4A] text-white"
+                      : "text-[var(--muted)] hover:text-[var(--ink)]"
+                  }`}
+                >
+                  Android
+                </button>
+                <button
+                  type="button"
+                  onClick={() => setGuideTab("ios")}
+                  className={`px-3 py-1.5 rounded-md transition-colors cursor-pointer ${
+                    guideTab === "ios"
+                      ? "bg-[#128C4A] text-white"
+                      : "text-[var(--muted)] hover:text-[var(--ink)]"
+                  }`}
+                >
+                  iPhone (iOS)
+                </button>
+                <button
+                  type="button"
+                  onClick={() => setGuideTab("desktop")}
+                  className={`px-3 py-1.5 rounded-md transition-colors cursor-pointer ${
+                    guideTab === "desktop"
+                      ? "bg-[var(--ink)] text-white"
+                      : "text-[var(--muted)] hover:text-[var(--ink)]"
+                  }`}
+                >
+                  Bilgisayar (Uygulamasız)
+                </button>
+              </div>
+            </div>
+
+            <div className="bg-[var(--surface)] border border-[var(--line-strong)] rounded-2xl p-5 sm:p-6 space-y-5">
+              {guideTab === "android" && (
+                <>
+                  <ol className="space-y-3.5 text-sm">
+                    <li className="flex gap-3">
+                      <span className="w-6 h-6 rounded-full bg-[var(--wa-soft)] text-[#0E6A37] font-display font-bold text-xs flex items-center justify-center shrink-0 mt-0.5">
+                        1
+                      </span>
+                      <div className="space-y-0.5">
+                        <div className="font-display font-semibold text-[var(--ink)]">
+                          Sticker Maker uygulamasını bir kez kur
+                        </div>
+                        <p className="text-[var(--muted)] leading-relaxed">
+                          Yukarıdaki <strong>Sticker Maker</strong> kartından
+                          Google Play&apos;e gidip ücretsiz uygulamayı yükle.
+                        </p>
+                      </div>
+                    </li>
+                    <li className="flex gap-3">
+                      <span className="w-6 h-6 rounded-full bg-[var(--wa-soft)] text-[#0E6A37] font-display font-bold text-xs flex items-center justify-center shrink-0 mt-0.5">
+                        2
+                      </span>
+                      <div className="space-y-0.5">
+                        <div className="font-display font-semibold text-[var(--ink)]">
+                          X linkini yapıştır ve Mobil Paket (.wastickers) indir
+                        </div>
+                        <p className="text-[var(--muted)] leading-relaxed">
+                          Sticker önizlemesi oluşunca yeşil{" "}
+                          <strong>Mobil Paket (.wastickers)</strong> butonuna
+                          bas. Tek GIF bile olsa WhatsApp&apos;ın istediği 3
+                          slot otomatik doldurulur.
+                        </p>
+                      </div>
+                    </li>
+                    <li className="flex gap-3">
+                      <span className="w-6 h-6 rounded-full bg-[var(--wa-soft)] text-[#0E6A37] font-display font-bold text-xs flex items-center justify-center shrink-0 mt-0.5">
+                        3
+                      </span>
+                      <div className="space-y-0.5">
+                        <div className="font-display font-semibold text-[var(--ink)]">
+                          İndirilen dosyayı Sticker Maker ile aç
+                        </div>
+                        <p className="text-[var(--muted)] leading-relaxed">
+                          Chrome&apos;un indirme bildirimine veya{" "}
+                          <strong>Dosyalarım → İndirilenler</strong> içindeki{" "}
+                          <code>.wastickers</code> dosyasına dokun; açılan
+                          listeden <strong>Sticker Maker</strong>&apos;ı seç.
+                        </p>
+                      </div>
+                    </li>
+                    <li className="flex gap-3">
+                      <span className="w-6 h-6 rounded-full bg-[var(--wa-soft)] text-[#0E6A37] font-display font-bold text-xs flex items-center justify-center shrink-0 mt-0.5">
+                        4
+                      </span>
+                      <div className="space-y-0.5">
+                        <div className="font-display font-semibold text-[var(--ink)]">
+                          &ldquo;WhatsApp&apos;a Ekle&rdquo;ye dokun ve kullan
+                        </div>
+                        <p className="text-[var(--muted)] leading-relaxed">
+                          Paket içe aktarılınca alttaki{" "}
+                          <strong>Add to WhatsApp / WhatsApp&apos;a Ekle</strong>{" "}
+                          butonuna bas. Onay verdiğin anda hareketli sticker
+                          WhatsApp çıkartma tepsinde hazır olur.
+                        </p>
+                      </div>
+                    </li>
+                  </ol>
+                  <p className="text-xs text-[var(--muted)] bg-[var(--canvas)] border border-[var(--line)] rounded-xl p-3">
+                    <strong>İpucu:</strong> Dosya yöneticisi{" "}
+                    <code>.wastickers</code> dosyasını açmazsa{" "}
+                    <strong>Personal Stickers for WhatsApp</strong> kurup
+                    buradan indirdiğin <code>.webp</code> dosyalarını doğrudan
+                    İndirilenler klasöründen ekleyebilirsin.
+                  </p>
+                </>
+              )}
+
+              {guideTab === "ios" && (
+                <>
+                  <ol className="space-y-3.5 text-sm">
+                    <li className="flex gap-3">
+                      <span className="w-6 h-6 rounded-full bg-[var(--wa-soft)] text-[#0E6A37] font-display font-bold text-xs flex items-center justify-center shrink-0 mt-0.5">
+                        1
+                      </span>
+                      <div className="space-y-0.5">
+                        <div className="font-display font-semibold text-[var(--ink)]">
+                          App Store&apos;dan Sticker Maker Studio&apos;yu kur
+                        </div>
+                        <p className="text-[var(--muted)] leading-relaxed">
+                          Yukarıdaki <strong>Sticker Maker (Studio)</strong>{" "}
+                          kartından App Store bağlantısına dokunup kur.
+                        </p>
+                      </div>
+                    </li>
+                    <li className="flex gap-3">
+                      <span className="w-6 h-6 rounded-full bg-[var(--wa-soft)] text-[#0E6A37] font-display font-bold text-xs flex items-center justify-center shrink-0 mt-0.5">
+                        2
+                      </span>
+                      <div className="space-y-0.5">
+                        <div className="font-display font-semibold text-[var(--ink)]">
+                          Safari&apos;de Mobil Paket (.wastickers) indir
+                        </div>
+                        <p className="text-[var(--muted)] leading-relaxed">
+                          X linkini yapıştır, sticker önizlemesi gelince yeşil{" "}
+                          <strong>Mobil Paket (.wastickers)</strong> butonuna
+                          bas. Paylaşım penceresi açılırsa doğrudan{" "}
+                          <strong>Sticker Maker</strong>&apos;ı seç; indirme
+                          penceresi çıkarsa <strong>İndir</strong>&apos;e dokun.
+                        </p>
+                      </div>
+                    </li>
+                    <li className="flex gap-3">
+                      <span className="w-6 h-6 rounded-full bg-[var(--wa-soft)] text-[#0E6A37] font-display font-bold text-xs flex items-center justify-center shrink-0 mt-0.5">
+                        3
+                      </span>
+                      <div className="space-y-0.5">
+                        <div className="font-display font-semibold text-[var(--ink)]">
+                          Dosyalar (Files) üzerinden Sticker Maker&apos;a gönder
+                        </div>
+                        <p className="text-[var(--muted)] leading-relaxed">
+                          Safari adres çubuğundaki mavi indirme okuna →{" "}
+                          <strong>İndirilenler</strong>&apos;e dokun (veya{" "}
+                          <strong>Dosyalar</strong> uygulamasını aç).{" "}
+                          <code>.wastickers</code> dosyasına dokun, sol/sağ
+                          köşedeki <strong>Paylaş</strong> simgesinden{" "}
+                          <strong>Sticker Maker</strong>&apos;ı seç.
+                        </p>
+                      </div>
+                    </li>
+                    <li className="flex gap-3">
+                      <span className="w-6 h-6 rounded-full bg-[var(--wa-soft)] text-[#0E6A37] font-display font-bold text-xs flex items-center justify-center shrink-0 mt-0.5">
+                        4
+                      </span>
+                      <div className="space-y-0.5">
+                        <div className="font-display font-semibold text-[var(--ink)]">
+                          Add to WhatsApp → Kaydet
+                        </div>
+                        <p className="text-[var(--muted)] leading-relaxed">
+                          <strong>Add to WhatsApp</strong>&apos;a dokunduğunda
+                          iOS otomatik olarak WhatsApp&apos;ı açar;{" "}
+                          <strong>Kaydet (Save)</strong> dediğin anda hareketli
+                          sticker sohbetlerde hazır olur.
+                        </p>
+                      </div>
+                    </li>
+                  </ol>
+                  <p className="text-xs text-[var(--muted)] bg-[var(--canvas)] border border-[var(--line)] rounded-xl p-3">
+                    <strong>iOS İpucu:</strong> iOS bazen{" "}
+                    <code>.wastickers</code> yerine doğrudan video eklemeyi
+                    kolaylaştırır — istersen buradan <strong>Kaynak MP4</strong>{" "}
+                    indirip <strong>Sticker.ly</strong> içinden{" "}
+                    <em>+ → Animasyonlu</em> seçeneğiyle de aynı hızda
+                    ekleyebilirsin.
+                  </p>
+                </>
+              )}
+
+              {guideTab === "desktop" && (
+                <ol className="space-y-3.5 text-sm">
+                  <li className="flex gap-3">
+                    <span className="w-6 h-6 rounded-full bg-[var(--wa-soft)] text-[#0E6A37] font-display font-bold text-xs flex items-center justify-center shrink-0 mt-0.5">
+                      1
+                    </span>
+                    <div className="space-y-0.5">
+                      <div className="font-display font-semibold text-[var(--ink)]">
+                        Tekli Sticker (.webp) indir
+                      </div>
+                      <p className="text-[var(--muted)] leading-relaxed">
+                        X linkini yapıştırdığın anda 512×512 ve 500 KB altı{" "}
+                        <code>.webp</code> otomatik hazırlanır. İndir butonuna
+                        bas.
+                      </p>
                     </div>
-                    <p>
-                      Bilgisayarda WhatsApp Web&apos;in yerleşik{" "}
-                      <strong>Çıkartmalar → + Oluştur</strong> aracına{" "}
-                      <code>.webp</code> dosyasını yükleyip favorile; telefon
-                      WhatsApp&apos;ına otomatik senkronize olur.
-                    </p>
                   </li>
-                  <li className="rounded-xl bg-[var(--canvas)] border border-[var(--line)] p-3.5 space-y-1">
-                    <div className="font-display font-semibold text-[var(--ink)]">
-                      Yol 2: WhatsApp Botu (tam otomatik)
+                  <li className="flex gap-3">
+                    <span className="w-6 h-6 rounded-full bg-[var(--wa-soft)] text-[#0E6A37] font-display font-bold text-xs flex items-center justify-center shrink-0 mt-0.5">
+                      2
+                    </span>
+                    <div className="space-y-0.5">
+                      <div className="font-display font-semibold text-[var(--ink)]">
+                        WhatsApp Web&apos;de + Oluştur ile yükle
+                      </div>
+                      <p className="text-[var(--muted)] leading-relaxed">
+                        <a
+                          href="https://web.whatsapp.com"
+                          target="_blank"
+                          rel="noreferrer"
+                          className="text-[#0E6A37] underline underline-offset-2 font-medium"
+                        >
+                          web.whatsapp.com
+                        </a>
+                        &apos;da kendine (veya bir sohbete) gir → Emoji simgesi
+                        → <strong>Çıkartmalar → + Oluştur</strong> → indirdiğin{" "}
+                        <code>.webp</code> dosyasını seç ve gönder.
+                      </p>
                     </div>
-                    <p>
-                      Mobilde tek dokunuşla doğrudan sohbete hareketli sticker
-                      düşürmek için WhatsApp Cloud API botu bağlanabilir; bot
-                      sticker&apos;ı direkt sohbetine gönderir, sen yalnızca{" "}
-                      <strong>Favorilere ekle</strong> dersin.
-                    </p>
+                  </li>
+                  <li className="flex gap-3">
+                    <span className="w-6 h-6 rounded-full bg-[var(--wa-soft)] text-[#0E6A37] font-display font-bold text-xs flex items-center justify-center shrink-0 mt-0.5">
+                      3
+                    </span>
+                    <div className="space-y-0.5">
+                      <div className="font-display font-semibold text-[var(--ink)]">
+                        Favorilere ekle — telefonuna otomatik gelsin
+                      </div>
+                      <p className="text-[var(--muted)] leading-relaxed">
+                        Gönderdiğin sticker&apos;a sağ tıkla →{" "}
+                        <strong>Favorilere ekle</strong>. Ek hiçbir mobil
+                        uygulama kurmadan telefonundaki WhatsApp&apos;ta da
+                        kullanabilirsin.
+                      </p>
+                    </div>
                   </li>
                 </ol>
-              </div>
-            )}
-
-            {guideTab === "pack" && (
-              <ol className="grid grid-cols-1 sm:grid-cols-3 gap-5 text-sm">
-                <li className="space-y-1">
-                  <div className="font-display font-semibold text-[var(--ink)]">
-                    1. Birden fazla GIF topla
-                  </div>
-                  <p className="text-[var(--muted)] leading-relaxed">
-                    Her X linkinden sonra <strong>Pakete Ekle</strong> diyerek
-                    3–30 arası hareketli sticker biriktir.
-                  </p>
-                </li>
-                <li className="space-y-1">
-                  <div className="font-display font-semibold text-[var(--ink)]">
-                    2. Paket adını yaz ve indir
-                  </div>
-                  <p className="text-[var(--muted)] leading-relaxed">
-                    Otomatik 96×96 kapak simgesi (<code>tray.png</code>) ile
-                    gerçek <code>.wastickers</code> arşivi oluşur.
-                  </p>
-                </li>
-                <li className="space-y-1">
-                  <div className="font-display font-semibold text-[var(--ink)]">
-                    3. Tek dosya ile yedekle veya paylaş
-                  </div>
-                  <p className="text-[var(--muted)] leading-relaxed">
-                    Arkadaşlarına tek <code>.wastickers</code> dosyası
-                    gönderebilir ya da uzantıyı <code>.zip</code> yapıp tüm
-                    512×512 WebP&apos;leri çıkarabilirsin.
-                  </p>
-                </li>
-              </ol>
-            )}
+              )}
+            </div>
           </div>
         </section>
       </main>

@@ -30,4 +30,8 @@ yarn-error.log*
 *.tsbuildinfo
 next-env.d.ts
 
+# copied during postinstall/prebuild from @ffmpeg/core
+/public/ffmpeg/ffmpeg-core.js
+/public/ffmpeg/ffmpeg-core.wasm
+
 .vercel

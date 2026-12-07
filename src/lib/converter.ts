@@ -45,42 +45,30 @@ async function loadFFmpeg(
   if (ffmpegLoadingPromise) return ffmpegLoadingPromise;
 
   ffmpegLoadingPromise = (async () => {
-    onStatus?.("Sticker motoru yükleniyor (ilk seferde ~10 MB)...");
-    const [{ FFmpeg }, { toBlobURL }] = await Promise.all([
-      import("@ffmpeg/ffmpeg"),
-      import("@ffmpeg/util"),
-    ]);
+    onStatus?.("Sticker motoru yükleniyor (ilk seferde, tarayıcıda önbelleklenir)...");
+    const { FFmpeg } = await import("@ffmpeg/ffmpeg");
 
     const ffmpeg = new FFmpeg();
-    const cdnBases = [
-      "https://cdn.jsdelivr.net/npm/@ffmpeg/core@0.12.10/dist/esm",
-      "https://unpkg.com/@ffmpeg/core@0.12.10/dist/esm",
-    ];
+    const origin = window.location.origin;
 
-    let lastErr: unknown;
-    for (const baseURL of cdnBases) {
-      try {
-        await ffmpeg.load({
-          coreURL: await toBlobURL(
-            `${baseURL}/ffmpeg-core.js`,
-            "text/javascript"
-          ),
-          wasmURL: await toBlobURL(
-            `${baseURL}/ffmpeg-core.wasm`,
-            "application/wasm"
-          ),
-        });
-        ffmpegInstance = ffmpeg;
-        return ffmpeg;
-      } catch (err) {
-        lastErr = err;
-      }
+    try {
+      await ffmpeg.load({
+        classWorkerURL: `${origin}/ffmpeg/worker.js`,
+        coreURL: `${origin}/ffmpeg/ffmpeg-core.js`,
+        wasmURL: `${origin}/ffmpeg/ffmpeg-core.wasm`,
+      });
+      ffmpegInstance = ffmpeg;
+      return ffmpeg;
+    } catch (err) {
+      ffmpegLoadingPromise = null;
+      const detail =
+        err instanceof Error
+          ? err.message
+          : typeof err === "string"
+          ? err
+          : "FFmpeg WASM başlatılamadı.";
+      throw new Error(`Sticker motoru yüklenemedi: ${detail}`);
     }
-
-    ffmpegLoadingPromise = null;
-    throw lastErr instanceof Error
-      ? lastErr
-      : new Error("FFmpeg WASM yüklenemedi.");
   })();
 
   return ffmpegLoadingPromise;
@@ -361,7 +349,43 @@ export async function convertToWhatsAppSticker(
           outputName
         );
 
-        await ffmpeg.exec(args);
+        let exitCode = await ffmpeg.exec(args);
+
+        // Fallback without rounded mask if alphamerge fails on an unusual stream
+        if (exitCode !== 0 && useMask) {
+          useMask = false;
+          await safeDelete(ffmpeg, outputName);
+          exitCode = await ffmpeg.exec([
+            "-i",
+            inputName,
+            "-t",
+            String(pass.duration),
+            "-vf",
+            `fps=${pass.fps},${scaleFilter},format=yuva420p`,
+            "-c:v",
+            "libwebp",
+            "-pix_fmt",
+            "yuva420p",
+            "-lossless",
+            "0",
+            "-compression_level",
+            "4",
+            "-q:v",
+            String(pass.quality),
+            "-loop",
+            "0",
+            "-preset",
+            "default",
+            "-an",
+            "-vsync",
+            "0",
+            outputName,
+          ]);
+        }
+
+        if (exitCode !== 0) {
+          throw new Error(`FFmpeg dönüştürme hatası (kod ${exitCode}).`);
+        }
 
         const raw = await ffmpeg.readFile(outputName);
         const view = toArrayBufferView(raw);
