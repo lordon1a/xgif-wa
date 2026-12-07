@@ -42,7 +42,7 @@ export async function GET(request: NextRequest) {
     return NextResponse.json(
       {
         error:
-          "Bu gönderide GIF veya video bulunamadı. Yalnızca GIF veya video içeren gönderiler aktarılabilir.",
+          "Bu gönderide GIF, video veya fotoğraf bulunamadı. Medya içeren bir X bağlantısı yapıştır.",
         tweet: resolved,
       },
       { status: 422 }

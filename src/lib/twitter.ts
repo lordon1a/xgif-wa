@@ -1,7 +1,7 @@
 export interface TweetMediaItem {
   id: string;
-  kind: "gif" | "video";
-  mp4Url: string;
+  kind: "gif" | "video" | "photo";
+  mediaUrl: string;
   thumbnailUrl: string | null;
   width: number;
   height: number;
@@ -47,11 +47,10 @@ export async function normalizeAndExtractTweetId(
       const res = await fetch(trimmed, {
         method: "GET",
         redirect: "follow",
-        headers: { "User-Agent": "GifAk/1.0 (+https://xgif-wa.vercel.app)" },
+        headers: { "User-Agent": "StickAk/1.0 (+https://xgif-wa.vercel.app)" },
         signal: AbortSignal.timeout(7000),
       });
-      const finalUrl = res.url;
-      return extractTweetIdFromText(finalUrl);
+      return extractTweetIdFromText(res.url);
     } catch {
       return null;
     }
@@ -101,6 +100,7 @@ interface FxTweetNode {
     avatar_url?: string;
   };
   media?: {
+    photos?: FxMediaNode[];
     videos?: FxMediaNode[];
     all?: FxMediaNode[];
   };
@@ -132,12 +132,11 @@ function extractFxMediaList(
   fromQuote = false
 ): TweetMediaItem[] {
   const pool: FxMediaNode[] = [];
-  if (Array.isArray(tweet.media?.videos)) {
-    pool.push(...tweet.media.videos);
-  } else if (Array.isArray(tweet.media?.all)) {
-    pool.push(
-      ...tweet.media.all.filter((m) => m.type === "gif" || m.type === "video")
-    );
+  if (Array.isArray(tweet.media?.all) && tweet.media.all.length > 0) {
+    pool.push(...tweet.media.all);
+  } else {
+    if (Array.isArray(tweet.media?.videos)) pool.push(...tweet.media.videos);
+    if (Array.isArray(tweet.media?.photos)) pool.push(...tweet.media.photos);
   }
 
   const seen = new Set<string>();
@@ -145,29 +144,53 @@ function extractFxMediaList(
 
   for (let i = 0; i < pool.length; i++) {
     const node = pool[i];
-    const mp4Url = pickBestFxMp4(node);
-    if (!mp4Url || seen.has(mp4Url)) continue;
-    seen.add(mp4Url);
+    if (node.type === "photo") {
+      if (!node.url || !isAllowedTwimgUrl(node.url) || seen.has(node.url)) {
+        continue;
+      }
+      seen.add(node.url);
+      items.push({
+        id: node.id || `${tweet.id || "p"}-${fromQuote ? "q-" : ""}${i}`,
+        kind: "photo",
+        mediaUrl: node.url,
+        thumbnailUrl: node.url,
+        width: typeof node.width === "number" && node.width > 0 ? node.width : 512,
+        height:
+          typeof node.height === "number" && node.height > 0 ? node.height : 512,
+        durationSec: null,
+        fromQuote,
+      });
+      continue;
+    }
 
-    const isGif =
-      node.type === "gif" || mp4Url.toLowerCase().includes("/tweet_video/");
-    items.push({
-      id: node.id || `${tweet.id || "m"}-${fromQuote ? "q-" : ""}${i}`,
-      kind: isGif ? "gif" : "video",
-      mp4Url,
-      thumbnailUrl:
-        node.thumbnail_url && isAllowedTwimgUrl(node.thumbnail_url)
-          ? node.thumbnail_url
-          : null,
-      width: typeof node.width === "number" && node.width > 0 ? node.width : 480,
-      height:
-        typeof node.height === "number" && node.height > 0 ? node.height : 480,
-      durationSec:
-        typeof node.duration === "number" && node.duration > 0
-          ? Number(node.duration.toFixed(2))
-          : null,
-      fromQuote,
-    });
+    if (node.type === "gif" || node.type === "video") {
+      const mp4Url = pickBestFxMp4(node);
+      if (!mp4Url || seen.has(mp4Url)) continue;
+      seen.add(mp4Url);
+
+      const isGif =
+        node.type === "gif" || mp4Url.toLowerCase().includes("/tweet_video/");
+      items.push({
+        id: node.id || `${tweet.id || "m"}-${fromQuote ? "q-" : ""}${i}`,
+        kind: isGif ? "gif" : "video",
+        mediaUrl: mp4Url,
+        thumbnailUrl:
+          node.thumbnail_url && isAllowedTwimgUrl(node.thumbnail_url)
+            ? node.thumbnail_url
+            : null,
+        width:
+          typeof node.width === "number" && node.width > 0 ? node.width : 480,
+        height:
+          typeof node.height === "number" && node.height > 0
+            ? node.height
+            : 480,
+        durationSec:
+          typeof node.duration === "number" && node.duration > 0
+            ? Number(node.duration.toFixed(2))
+            : null,
+        fromQuote,
+      });
+    }
   }
 
   return items;
@@ -178,7 +201,7 @@ async function fetchFromFxTwitter(
 ): Promise<ResolvedTweet | null> {
   const res = await fetch(`https://api.fxtwitter.com/status/${tweetId}`, {
     headers: {
-      "User-Agent": "GifAk/1.0 (+https://xgif-wa.vercel.app)",
+      "User-Agent": "StickAk/1.0 (+https://xgif-wa.vercel.app)",
       Accept: "application/json",
     },
     cache: "no-store",
@@ -257,6 +280,21 @@ function extractSyndicationMedia(
 
   for (let i = 0; i < details.length; i++) {
     const m = details[i];
+    if (m.type === "photo") {
+      if (!m.media_url_https || !isAllowedTwimgUrl(m.media_url_https)) continue;
+      items.push({
+        id: m.id_str || `${tweet.id_str || "sp"}-${fromQuote ? "q-" : ""}${i}`,
+        kind: "photo",
+        mediaUrl: m.media_url_https,
+        thumbnailUrl: m.media_url_https,
+        width: m.original_info?.width || 512,
+        height: m.original_info?.height || 512,
+        durationSec: null,
+        fromQuote,
+      });
+      continue;
+    }
+
     if (m.type !== "animated_gif" && m.type !== "video") continue;
     const variants = (m.video_info?.variants ?? [])
       .filter(
@@ -275,7 +313,7 @@ function extractSyndicationMedia(
     items.push({
       id: m.id_str || `${tweet.id_str || "s"}-${fromQuote ? "q-" : ""}${i}`,
       kind: isGif ? "gif" : "video",
-      mp4Url: best,
+      mediaUrl: best,
       thumbnailUrl:
         m.media_url_https && isAllowedTwimgUrl(m.media_url_https)
           ? m.media_url_https
@@ -302,7 +340,7 @@ async function fetchFromSyndication(
 
   const res = await fetch(url, {
     headers: {
-      "User-Agent": "Mozilla/5.0 (compatible; GifAk/1.0)",
+      "User-Agent": "Mozilla/5.0 (compatible; StickAk/1.0)",
       Accept: "application/json",
     },
     cache: "no-store",
@@ -361,7 +399,7 @@ async function fetchFromVxTwitter(
     `https://api.vxtwitter.com/Twitter/status/${tweetId}`,
     {
       headers: {
-        "User-Agent": "GifAk/1.0",
+        "User-Agent": "StickAk/1.0",
         Accept: "application/json",
       },
       cache: "no-store",
@@ -375,16 +413,29 @@ async function fetchFromVxTwitter(
   const media: TweetMediaItem[] = [];
   for (let i = 0; i < (data.media_extended?.length ?? 0); i++) {
     const m = data.media_extended![i];
-    if (m.type !== "gif" && m.type !== "video") continue;
     if (!m.url || !isAllowedTwimgUrl(m.url)) continue;
 
+    if (m.type === "image") {
+      media.push({
+        id: `${data.tweetID}-vxp-${i}`,
+        kind: "photo",
+        mediaUrl: m.url,
+        thumbnailUrl: m.url,
+        width: m.size?.width || 512,
+        height: m.size?.height || 512,
+        durationSec: null,
+      });
+      continue;
+    }
+
+    if (m.type !== "gif" && m.type !== "video") continue;
     media.push({
       id: `${data.tweetID}-vx-${i}`,
       kind:
         m.type === "gif" || m.url.toLowerCase().includes("/tweet_video/")
           ? "gif"
           : "video",
-      mp4Url: m.url,
+      mediaUrl: m.url,
       thumbnailUrl:
         m.thumbnail_url && isAllowedTwimgUrl(m.thumbnail_url)
           ? m.thumbnail_url

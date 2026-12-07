@@ -9,6 +9,7 @@ export interface PackStickerItem {
   webpBlob: Blob;
   previewUrl: string;
   sizeBytes: number;
+  animated: boolean;
 }
 
 export function formatBytes(bytes: number): string {
@@ -30,7 +31,10 @@ export function downloadBlob(blob: Blob, filename: string): void {
 }
 
 export function canShareFile(file: File): boolean {
-  if (typeof navigator === "undefined" || typeof navigator.share !== "function") {
+  if (
+    typeof navigator === "undefined" ||
+    typeof navigator.share !== "function"
+  ) {
     return false;
   }
   if (typeof navigator.canShare === "function") {
@@ -97,24 +101,37 @@ async function createTrayPngFromWebp(webpBlob: Blob): Promise<Blob> {
   return pngBlob;
 }
 
+/**
+ * Builds a WhatsApp-compatible .wastickers archive (ZIP).
+ * When `padToThree` is enabled and fewer than 3 stickers are present, duplicates the
+ * first sticker up to 3 entries so mobile Sticker Maker apps accept a single-sticker import immediately.
+ */
 export async function buildWaStickersPack(
   items: PackStickerItem[],
   packTitle: string,
-  packAuthor: string
+  packAuthor: string,
+  padToThree = false
 ): Promise<Blob> {
   if (items.length === 0) {
-    throw new Error("Pakette en az 1 çıkartma olmalıdır.");
+    throw new Error("Pakette en az 1 sticker olmalıdır.");
   }
 
   const zip = new JSZip();
-  zip.file("title.txt", packTitle.trim() || "GifAk Paketi");
+  zip.file("title.txt", packTitle.trim() || "X Sticker Paketi");
   zip.file("author.txt", packAuthor.trim() || "GifAk");
 
   const trayPng = await createTrayPngFromWebp(items[0].webpBlob);
   zip.file("tray.png", trayPng);
 
-  items.forEach((item, index) => {
-    zip.file(`${index + 1}.webp`, item.webpBlob);
+  const exportList: Blob[] = items.map((i) => i.webpBlob);
+  if (padToThree) {
+    while (exportList.length < 3) {
+      exportList.push(items[0].webpBlob);
+    }
+  }
+
+  exportList.forEach((blob, index) => {
+    zip.file(`${index + 1}.webp`, blob);
   });
 
   return zip.generateAsync({

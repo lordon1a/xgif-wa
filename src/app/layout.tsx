@@ -2,13 +2,13 @@ import type { Metadata, Viewport } from "next";
 import "./globals.css";
 
 export const metadata: Metadata = {
-  title: "GifAk — X (Twitter) GIF'lerini WhatsApp'a Aktar",
+  title: "GifAk — X (Twitter) GIF'lerini WhatsApp Sticker'a Çevir",
   description:
-    "X (Twitter) gönderi linkini yapıştır; GIF'i tek dokunuşla WhatsApp GIF'i, 512×512 hareketli çıkartma (.webp / .wastickers) veya gerçek .gif olarak indir ve paylaş.",
+    "X (Twitter) gönderi bağlantısını yapıştır; GIF, kısa video veya fotoğrafı anında 512×512 WhatsApp sticker (.webp) olarak hazırla.",
   openGraph: {
-    title: "GifAk — X GIF'lerini WhatsApp'a Aktar",
+    title: "GifAk — X'ten WhatsApp Sticker Oluştur",
     description:
-      "X linkinden anında WhatsApp GIF, 512×512 hareketli çıkartma ve .wastickers paketi oluştur.",
+      "X linkini yapıştır, anında 512×512 (<500 KB) hareketli WhatsApp sticker'ı al.",
     type: "website",
     locale: "tr_TR",
   },
